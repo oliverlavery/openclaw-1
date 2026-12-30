@@ -102,6 +102,12 @@ final class JabraButtonMonitor {
     }
 
     private func handle(page: UInt32, usage: UInt32, value: Int) {
+        // Record every consumer-page event to the file diagnostic: OSLog .info is
+        // not persisted, so without this a press that "does nothing" is indistinguishable
+        // from a press that never reached us.
+        if page == Self.usagePageConsumer {
+            Self.diagnose("event: usage=0x\(String(usage, radix: 16, uppercase: true)) value=\(value)")
+        }
         guard page == Self.usagePageConsumer, value == 1 else { return }
         switch usage {
         case Self.usageCall:
