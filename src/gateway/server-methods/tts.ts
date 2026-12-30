@@ -169,6 +169,7 @@ export const ttsHandlers: GatewayRequestHandlers = {
       return;
     }
     const text = normalizeOptionalString(params.text);
+    const agentId = normalizeOptionalString(params.agentId);
     if (!text) {
       respondError(respond, ErrorCodes.INVALID_REQUEST, "tts.speak requires text");
       return;
@@ -185,7 +186,7 @@ export const ttsHandlers: GatewayRequestHandlers = {
         return;
       }
       assertSecretOwnerAvailable("capability", "tts");
-      const result = await synthesizeSpeech({ text, cfg });
+      const result = await synthesizeSpeech({ text, cfg, agentId });
       const provider = normalizeOptionalString(result.provider);
       if (!result.success || !result.audioBuffer || result.audioBuffer.length === 0 || !provider) {
         const primary = result.attempts?.[0];

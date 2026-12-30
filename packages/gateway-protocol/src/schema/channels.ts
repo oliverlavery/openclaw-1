@@ -38,6 +38,7 @@ export const TalkSpeakParamsSchema = closedObject({
 
 export const TtsSpeakParamsSchema = closedObject({
   text: NonEmptyString,
+  agentId: Type.Optional(Type.String()),
 });
 
 const TalkModeSchema = stringLiteralUnion(["realtime", "stt-tts", "transcription"]);

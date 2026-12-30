@@ -91,6 +91,7 @@ export class GatewaySpeechPlayback {
     method: "tts.speak" | "talk.speak" = "tts.speak",
     isCurrent: () => boolean = () => true,
     maxTextLength = DEFAULT_MAX_TEXT_LENGTH,
+    agentId?: string,
   ): Promise<void> {
     this.cancelPlayback();
     const audio = this.prepare(client);
@@ -111,6 +112,7 @@ export class GatewaySpeechPlayback {
         method,
         text,
         maxTextLength,
+        agentId,
         signal: controller.signal,
         cancelled,
         ready: this.ready,

@@ -152,6 +152,9 @@ function ReadAloudPlayback(props: {
             speechAvailable(context) &&
             client.connectionGeneration === connectionGeneration,
           resolveSpeechTextLimit(currentDisplaySpeechConfig(context.runtimeConfig.state)),
+          props.input.sessionKey?.startsWith("agent:")
+            ? props.input.sessionKey.split(":")[1]
+            : undefined,
         );
       } catch (cause) {
         if (isCurrent()) {

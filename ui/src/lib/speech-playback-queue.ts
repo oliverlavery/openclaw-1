@@ -9,13 +9,14 @@ export async function synthesizeAndPlay(params: {
   method: "tts.speak" | "talk.speak";
   text: string | ReadableStream<SpeechSegment>;
   maxTextLength: number;
+  agentId?: string;
   signal: AbortSignal;
   cancelled: Promise<undefined>;
   ready: Promise<void> | undefined;
   current: () => boolean;
   play: (clip: Blob) => Promise<void>;
 }): Promise<void> {
-  const { client, method, text, maxTextLength, cancelled, current } = params;
+  const { client, method, text, maxTextLength, cancelled, current, agentId } = params;
   const reader = typeof text === "string" ? undefined : text.getReader();
   const chunks: Array<{ text: string; signal?: AbortSignal }> =
     typeof text === "string"
@@ -33,8 +34,15 @@ export async function synthesizeAndPlay(params: {
           : params.signal;
         try {
           const result = await (reader
-            ? client.request<TtsSpeakResult>(method, { text: chunk.text }, { signal })
-            : client.request<TtsSpeakResult>(method, { text: chunk.text }));
+            ? client.request<TtsSpeakResult>(
+                method,
+                { text: chunk.text, ...(agentId == null ? {} : { agentId }) },
+                { signal },
+              )
+            : client.request<TtsSpeakResult>(method, {
+                text: chunk.text,
+                ...(agentId == null ? {} : { agentId }),
+              }));
           return { result, signal: chunk.signal };
         } catch (error) {
           if (chunk.signal?.aborted && !params.signal.aborted) {
