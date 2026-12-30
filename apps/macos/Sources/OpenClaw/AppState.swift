@@ -1079,6 +1079,7 @@ extension AppState {
         self.voiceRuntime.activate()
         self.refreshVoiceWake()
         self.applyTalkEnabled()
+        JabraButtonMonitor.shared.start()
     }
 
     private func refreshVoiceWake() {
