@@ -239,6 +239,10 @@ final class AppState {
         }
     }
 
+    /// Wake trigger that started the current Talk session; consumed by Talk mode to
+    /// pick the routed agent session. Transient — never persisted.
+    var pendingTalkTrigger: String?
+
     var talkRealtimeRelayEnabled = isTalkRealtimeRelayEnabled() {
         didSet { self.persistTalkRealtimeRelayPreference(previousValue: oldValue) }
     }

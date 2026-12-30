@@ -513,13 +513,18 @@ actor VoiceWakeRuntime {
         // Pause the wake listener to avoid two audio pipelines competing on the mic
         // (mirrors the push-to-talk coordination pattern).
         if config.triggersTalkMode {
-            self.logger.info("voicewake trigger -> activating Talk Mode (skipping capture)")
-            DiagnosticsFileLog.shared.log(category: "voicewake.runtime", event: "triggerTalkMode")
+            self.logger.info(
+                "voicewake trigger -> activating Talk Mode (skipping capture) " +
+                    "trigger=\(triggerWord ?? "", privacy: .public)")
+            DiagnosticsFileLog.shared.log(category: "voicewake.runtime", event: "triggerTalkMode", fields: [
+                "trigger": triggerWord ?? "",
+            ])
             let lease = UUID()
             self.pauseForPushToTalk(lease: lease)
             if config.triggerChime != .none {
                 await MainActor.run { VoiceWakeChimePlayer.play(config.triggerChime) }
             }
+            await MainActor.run { self.state()?.pendingTalkTrigger = triggerWord }
             await self.state()?.setTalkEnabled(true)
             await self.resumeAfterPushToTalk(lease: lease)
             return

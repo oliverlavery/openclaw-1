@@ -134,4 +134,18 @@ struct VoiceWakeRuntimeTests {
         let text = "ＯｐｅｎＣｌａｗ 请帮我"
         #expect(VoiceWakeRuntime.trimmedAfterTrigger(text, triggers: triggers) == "请帮我")
     }
+
+    @Test func `talk agent id derives from session key`() {
+        #expect(TalkModeRuntime.agentId(fromSessionKey: "agent:aria:main") == "aria")
+        #expect(TalkModeRuntime.agentId(fromSessionKey: "agent:main:main") == "main")
+        #expect(TalkModeRuntime.agentId(fromSessionKey: "main") == nil)
+        #expect(TalkModeRuntime.agentId(fromSessionKey: "") == nil)
+        #expect(TalkModeRuntime.agentId(fromSessionKey: nil) == nil)
+    }
+
+    @Test func `voice wake routing normalizes triggers`() {
+        #expect(VoiceWakeRouting.normalizeTrigger("  Aria! ") == "aria")
+        #expect(VoiceWakeRouting.normalizeTrigger("hey, OpenClaw") == "hey openclaw")
+        #expect(VoiceWakeRouting.normalizeTrigger(nil) == "")
+    }
 }

@@ -1279,5 +1279,18 @@ struct TalkModeRuntimeSpeechTests {
         #expect(params["normalize"]?.value as? String == "auto")
         #expect(params["language"]?.value as? String == "en")
         #expect(params["latencyTier"]?.value as? Int == 3)
+        #expect(params["agentId"] == nil)
+    }
+
+    @Test func `talk speak params carry agent id when provided`() {
+        let params = TalkModeRuntime.makeTalkSpeakParams(
+            text: "hello",
+            voiceId: nil,
+            modelId: nil,
+            outputFormat: nil,
+            directive: nil,
+            agentId: "meez")
+
+        #expect(params["agentId"]?.value as? String == "meez")
     }
 }

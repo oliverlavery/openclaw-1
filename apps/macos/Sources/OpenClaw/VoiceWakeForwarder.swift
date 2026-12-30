@@ -50,8 +50,11 @@ enum VoiceWakeForwarder {
         transcript: String,
         voiceWakeTrigger: String? = nil) async -> GatewayAgentInvocation
     {
+        let routedSessionKey = await VoiceWakeRouting.sessionKey(forTrigger: voiceWakeTrigger)
         let activeSessionKey = await MainActor.run { WebChatManager.shared.activeSessionKey }
-        let sessionKey: String = if let activeSessionKey = activeSessionKey?.nonEmpty {
+        let sessionKey: String = if let routedSessionKey {
+            routedSessionKey
+        } else if let activeSessionKey = activeSessionKey?.nonEmpty {
             activeSessionKey
         } else {
             await GatewayConnection.shared.mainSessionKey()

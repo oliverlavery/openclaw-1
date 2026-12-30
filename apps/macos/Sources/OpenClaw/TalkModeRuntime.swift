@@ -105,6 +105,12 @@ actor TalkModeRuntime {
 
     private var voiceOverride: String?
     private var modelOverride: String?
+    /// Session key chosen by the wake trigger that started this Talk session
+    /// (voicewake routing); cleared when Talk mode turns off.
+    private var talkSessionOverride: String?
+    /// Session key used for the most recent Talk turn, so the reply is spoken
+    /// with that agent's voice.
+    private var lastTalkSessionKey: String?
     private(set) var config: TalkModeGatewayConfigState? {
         didSet {
             if oldValue?.snapshot.activeProvider != self.config?.snapshot.activeProvider {
@@ -172,6 +178,7 @@ actor TalkModeRuntime {
             guard self.isCurrent(generation) else { return }
             await start()
         } else {
+            self.talkSessionOverride = nil
             let wasReady = self.chimeLifecycle.end(clean: self.phase != .idle || self.isPaused, enabled: true)
             await self.stop(lifecycleGeneration: generation)
             if let cue = wasReady, await self.chimeEnabled(.bye),
@@ -613,12 +620,27 @@ extension TalkModeRuntime {
         await reloadConfig()
         guard self.isCurrent(gen) else { return }
         let prompt = self.buildPrompt(transcript: transcript)
+        let pendingTrigger = await MainActor.run { () -> String? in
+            guard let state = self.state() else { return nil }
+            let trigger = state.pendingTalkTrigger
+            state.pendingTalkTrigger = nil
+            return trigger
+        }
+        if let pendingTrigger, !pendingTrigger.isEmpty {
+            self.talkSessionOverride = await VoiceWakeRouting.sessionKey(forTrigger: pendingTrigger)
+            self.logger.info(
+                "talk wake trigger routed trigger=\(pendingTrigger, privacy: .public) " +
+                    "sessionKey=\(self.talkSessionOverride ?? "(current)", privacy: .public)")
+        }
         let activeSessionKey = await self.dependencies.selectedSession()
-        let sessionKey: String = if let activeSessionKey {
+        let sessionKey: String = if let override = self.talkSessionOverride {
+            override
+        } else if let activeSessionKey {
             activeSessionKey
         } else {
             await self.gateway.mainSessionKey()
         }
+        self.lastTalkSessionKey = sessionKey
         let runId = UUID().uuidString
 
         do {
@@ -996,6 +1018,7 @@ extension TalkModeRuntime {
         let referenceAudioPath: String?
         let referenceText: String?
         let synthTimeoutSeconds: Double
+        let agentId: String?
     }
 
     private func preparePlaybackInput(text: String) async -> TalkPlaybackInput? {
@@ -1069,7 +1092,8 @@ extension TalkModeRuntime {
             language: language,
             referenceAudioPath: self.config?.referenceAudioPath,
             referenceText: self.config?.referenceText,
-            synthTimeoutSeconds: synthTimeoutSeconds)
+            synthTimeoutSeconds: synthTimeoutSeconds,
+            agentId: await self.talkAgentId())
     }
 
     private func acceptElevenLabsOverrides(_ input: TalkPlaybackInput) {
@@ -1167,7 +1191,8 @@ extension TalkModeRuntime {
             voiceId: input.voiceId,
             modelId: self.modelOverride ?? self.config?.modelId,
             outputFormat: self.config?.outputFormat,
-            directive: input.directive)
+            directive: input.directive,
+            agentId: input.agentId)
         let result: TalkSpeakResult = try await self.gateway.requestDecoded(
             method: .talkSpeak,
             params: params,
@@ -1357,7 +1382,8 @@ extension TalkModeRuntime {
         voiceId: String?,
         modelId: String?,
         outputFormat: String?,
-        directive: TalkDirective?) -> [String: AnyCodable]
+        directive: TalkDirective?,
+        agentId: String? = nil) -> [String: AnyCodable]
     {
         var params: [String: AnyCodable] = ["text": AnyCodable(text)]
 
@@ -1367,6 +1393,7 @@ extension TalkModeRuntime {
             params[key] = AnyCodable(trimmed)
         }
 
+        addString("agentId", agentId)
         addString("voiceId", voiceId)
         addString("modelId", directive?.modelId ?? modelId)
         addString("outputFormat", directive?.outputFormat ?? outputFormat)
@@ -1382,6 +1409,30 @@ extension TalkModeRuntime {
         params["latencyTier"] = directive?.latencyTier.map { AnyCodable($0) }
 
         return params
+    }
+
+    /// Agent that owns the session the current Talk turn was sent to, so the reply
+    /// is spoken with that agent's voice.
+    private func talkAgentId() async -> String? {
+        if let agentId = Self.agentId(fromSessionKey: self.lastTalkSessionKey) {
+            return agentId
+        }
+        if let mainSessionKey = await self.gateway.cachedMainSessionKey() {
+            return Self.agentId(fromSessionKey: mainSessionKey)
+        }
+        return nil
+    }
+
+    static func agentId(fromSessionKey sessionKey: String?) -> String? {
+        guard let raw = sessionKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let parts = raw.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: true)
+        guard parts.count >= 3, parts[0].caseInsensitiveCompare("agent") == .orderedSame else {
+            return nil
+        }
+        let agentId = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return agentId.isEmpty ? nil : agentId
     }
 
     // MARK: - Audio playback (MainActor helpers)

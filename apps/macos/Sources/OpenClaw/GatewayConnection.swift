@@ -261,6 +261,7 @@ actor GatewayConnection: Observable {
         case skillsStatus = "skills.status"
         case voicewakeGet = "voicewake.get"
         case voicewakeSet = "voicewake.set"
+        case voicewakeRoutingGet = "voicewake.routing.get"
         case nodePairApprove = "node.pair.approve"
         case nodePairReject = "node.pair.reject"
         case devicePairList = "device.pair.list"
@@ -1463,6 +1464,12 @@ extension GatewayConnection {
     func cachedMainSessionKey() -> String? {
         guard let snapshot = lastSnapshot else { return nil }
         let trimmed = self.sessionDefaultString(snapshot.snapshot.sessiondefaults, key: "mainSessionKey")
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func cachedMainKey() -> String? {
+        guard let snapshot = lastSnapshot else { return nil }
+        let trimmed = self.sessionDefaultString(snapshot.snapshot.sessiondefaults, key: "mainKey")
         return trimmed.isEmpty ? nil : trimmed
     }
 
