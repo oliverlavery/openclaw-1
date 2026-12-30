@@ -236,6 +236,8 @@ final class AppState {
         didSet {
             self.persistPreference(self.talkEnabled, key: talkEnabledKey)
             self.applyTalkEnabled()
+            // Keep a Jabra speakerphone's on-call ring in step with Talk mode.
+            JabraButtonMonitor.shared.setOnCall(self.talkEnabled)
         }
     }
 

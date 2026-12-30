@@ -2,27 +2,33 @@ import Foundation
 import IOKit.hid
 import OSLog
 
-/// Maps headset call-control HID usages to Talk controls.
+/// Maps Jabra speakerphone call-control HID usages to Talk controls, and drives the
+/// on-call ring from Talk state.
 ///
-/// Jabra (GN Audio) headsets send their call buttons as HID consumer-page usages:
-/// 0x0298 call/answer, 0x029C hook switch (hang up) and 0x00E2 mute. Listening for
-/// them directly means the buttons control Talk without Karabiner or Jabra Direct.
+/// Verified live against a Jabra Speak2 75 (2026-12-30), telephony page 0x0B inputs:
+/// 0x20 hook switch (answer button), 0x2F phone mute, 0x97 hook state (1 = off hook).
+/// The hangup button sends no press code of its own; it only drops 0x97 from 1 to 0.
+/// Ring LEDs are output report 2, byte 1 (telephony page outputs): bit 0 off hook
+/// (green), bit 1 mute (lights the mute button). Byte 0 (LED page) does nothing on
+/// this firmware.
 @MainActor
 final class JabraButtonMonitor {
     static let shared = JabraButtonMonitor()
 
     private let logger = Logger(subsystem: "ai.openclaw", category: "jabra.buttons")
     private var manager: IOHIDManager?
+    private var hookState: Int = 0
 
-    private static let usagePageConsumer: UInt32 = 0x0C
-    private static let usageConsumerControl: UInt32 = 0x01
-    private static let usageCall: UInt32 = 0x0298
-    private static let usageHangup: UInt32 = 0x029C
-    private static let usageMute: UInt32 = 0x00E2
+    private static let usagePageTelephony: UInt32 = 0x0B
+    private static let usageHookSwitch: UInt32 = 0x20
+    private static let usagePhoneMute: UInt32 = 0x2F
+    private static let usageHookState: UInt32 = 0x97
+    private static let ringReportID: CFIndex = 2
+    private static let ringByteOffHook: UInt8 = 0x01
     /// GN Audio / Jabra USB vendor id. Matching by vendor (not usage page) captures
     /// every HID collection the speakerphone exposes — call control lives outside the
     /// consumer page — and keeps keyboards/webcams out of the event trace.
-    private static let jabraVendorID: Int = 2830   // 0x0B16
+    private static let jabraVendorID: Int = 2830   // 0x0B0E
 
     var isEnabled: Bool {
         AppDefaults.standard.object(forKey: jabraCallButtonsEnabledKey) as? Bool ?? true
@@ -115,19 +121,46 @@ final class JabraButtonMonitor {
         // not persisted, so without this a press that "does nothing" is indistinguishable
         // from a press that never arrived, or one that arrived with unexpected codes.
         Self.diagnose("event: page=0x\(String(page, radix: 16, uppercase: true)) usage=0x\(String(usage, radix: 16, uppercase: true)) value=\(value)")
-        guard page == Self.usagePageConsumer, value == 1 else { return }
+        guard page == Self.usagePageTelephony else { return }
         switch usage {
-        case Self.usageCall:
-            Self.diagnose("action: call -> toggleTalk")
+        case Self.usageHookSwitch where value == 1:
+            Self.diagnose("action: answer -> toggleTalk")
             self.toggleTalk()
-        case Self.usageHangup:
-            Self.diagnose("action: hangup -> stopTalk")
-            self.stopTalk()
-        case Self.usageMute:
+        case Self.usagePhoneMute where value == 1:
             Self.diagnose("action: mute -> toggleTalkPause")
             self.toggleTalkPause()
+        case Self.usageHookState:
+            // The device mirrors the off-hook state here. A 1 -> 0 edge while Talk is
+            // on is the hangup button (it sends no press code of its own).
+            let previous = self.hookState
+            self.hookState = value
+            if previous == 1, value == 0 {
+                Self.diagnose("action: hook state 1->0 -> stopTalk")
+                self.stopTalk()
+            }
         default:
             break
+        }
+    }
+
+    /// Drives the on-call ring: green while Talk mode is active, dark otherwise.
+    func setOnCall(_ on: Bool) {
+        guard let manager = self.manager else { return }
+        guard let device = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.first else {
+            Self.diagnose("ring: no Jabra device present (onCall=\(on))")
+            return
+        }
+        if IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone)) != kIOReturnSuccess {
+            Self.diagnose("ring: IOHIDDeviceOpen failed (onCall=\(on))")
+            return
+        }
+        let report: [UInt8] = [0x00, on ? Self.ringByteOffHook : 0x00]
+        let result = report.withUnsafeBufferPointer { buffer -> IOReturn in
+            IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, Self.ringReportID, buffer.baseAddress!, buffer.count)
+        }
+        Self.diagnose("ring: onCall=\(on) report=\(report) -> \(result == kIOReturnSuccess ? "ok" : "code \(result)")")
+        if result != kIOReturnSuccess {
+            self.logger.error("jabra buttons: ring report failed \(result, privacy: .public)")
         }
     }
 
