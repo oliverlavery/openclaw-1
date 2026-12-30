@@ -26,10 +26,16 @@ final class JabraButtonMonitor {
 
     func start() {
         guard self.manager == nil, !ProcessInfo.processInfo.isRunningTests else { return }
-        guard self.isEnabled else { return }
-        if IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
+        guard self.isEnabled else {
+            Self.diagnose("start skipped: jabraCallButtonsEnabled is false")
+            return
+        }
+        let initialAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
+        Self.diagnose("start: IOHIDCheckAccess(listen)=\(Self.accessName(initialAccess))")
+        if initialAccess != kIOHIDAccessTypeGranted {
             self.logger.info("jabra buttons: input monitoring not granted; not listening")
-            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            let requested = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            Self.diagnose("start: IOHIDRequestAccess returned \(requested); recheck=\(Self.accessName(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)))")
             return
         }
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -54,11 +60,38 @@ final class JabraButtonMonitor {
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
         guard result == kIOReturnSuccess else {
             self.logger.error("jabra buttons: IOHIDManagerOpen failed \(result, privacy: .public)")
+            Self.diagnose("start: IOHIDManagerOpen FAILED code=\(result)")
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
             return
         }
         self.manager = manager
+        Self.diagnose("start: LISTENING (access=granted, open=ok)")
         self.logger.info("jabra buttons: listening")
+    }
+
+    /// Writes a trace to a world-readable file. OSLog `.info` is not persisted by
+    /// the log daemon, which made the silent-failure path here undebuggable from
+    /// outside the app; this gives us an observable record of the access verdict.
+    static func diagnose(_ message: String) {
+        let line = "\(Date()) [\(ProcessInfo.processInfo.processIdentifier)] \(message)\n"
+        let url = URL(fileURLWithPath: "/tmp/openclaw-jabra-diag.log")
+        guard let data = line.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            handle.seekToEndOfFile()
+            handle.write(data)
+        } else {
+            try? data.write(to: url)
+        }
+    }
+
+    static func accessName(_ access: IOHIDAccessType) -> String {
+        switch access {
+        case kIOHIDAccessTypeGranted: return "GRANTED"
+        case kIOHIDAccessTypeDenied: return "DENIED"
+        case kIOHIDAccessTypeUnknown: return "UNKNOWN"
+        default: return "raw(\(access.rawValue))"
+        }
     }
 
     func stop() {
