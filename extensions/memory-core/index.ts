@@ -70,6 +70,7 @@ function createLazyMemoryTool(params: {
   return {
     label: params.contract.label,
     name: params.contract.name,
+    catalogMode: "direct-only",
     description: params.contract.describe(initialContext.sources),
     parameters: params.contract.parameters,
     prepareArguments: params.contract.prepareArguments,
