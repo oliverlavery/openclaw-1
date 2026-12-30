@@ -38,4 +38,23 @@ struct ChatMessageSpeechClientTests {
             mimeType: "audio/mpeg",
             fileExtension: ".mp3"))
     }
+
+    @Test func `passes the agent id through for per-agent voice`() async throws {
+        var requestedParams: TtsSpeakParams?
+        _ = try await ChatMessageSpeechClient.synthesize(text: "Read this", agentId: "meez") {
+            _,
+            paramsJSON,
+            _ in
+            requestedParams = try JSONDecoder().decode(
+                TtsSpeakParams.self,
+                from: Data((paramsJSON ?? "").utf8))
+            return try JSONEncoder().encode(TtsSpeakResult(
+                audiobase64: Data([1, 2, 3]).base64EncodedString(),
+                provider: "openai",
+                outputformat: "mp3",
+                mimetype: "audio/mpeg",
+                fileextension: ".mp3"))
+        }
+        #expect(requestedParams?.agentid == "meez")
+    }
 }

@@ -42,6 +42,10 @@ struct TalkGatewaySpeechAudio: Equatable {
 
 struct TalkGatewaySpeechRequest {
     let text: String
+    /// Agent whose per-agent TTS config (agents.entries.<id>.tts) resolves the speaker
+    /// voice; nil keeps the gateway's global/call-level voice. Callers derive it from
+    /// the talk session key (`agent:<id>:<main>`).
+    let agentId: String?
     // These are talk.speak protocol inputs; each Gateway speech provider owns which overrides it honors.
     let voiceId: String?
     let modelId: String?
@@ -79,6 +83,7 @@ final class TalkGatewaySpeechClient: TalkGatewaySpeechSynthesizing {
         let directive = speechRequest.directive
         let params = TalkSpeakParams(
             text: speechRequest.text,
+            agentid: speechRequest.agentId,
             voiceid: speechRequest.voiceId,
             modelid: speechRequest.modelId,
             outputformat: speechRequest.outputFormat,

@@ -127,6 +127,7 @@ struct TalkGatewaySpeechClientTests {
 
         let audio = try await client.synthesize(TalkGatewaySpeechRequest(
             text: "hello",
+            agentId: nil,
             voiceId: "resolved-voice",
             modelId: "resolved-model",
             outputFormat: "mp3",
@@ -143,6 +144,30 @@ struct TalkGatewaySpeechClientTests {
         #expect(audio.data == expectedAudio)
         #expect(audio.provider == "xiaomi")
         #expect(audio.playbackMode == .buffered)
+    }
+
+    @Test func `forwards the agent id for per-agent voice resolution`() async throws {
+        var requestedParams: TalkSpeakParams?
+        let client = TalkGatewaySpeechClient { _, paramsJSON, _ in
+            requestedParams = try JSONDecoder().decode(
+                TalkSpeakParams.self,
+                from: Data((paramsJSON ?? "").utf8))
+            return try JSONEncoder().encode(TalkSpeakResult(
+                audiobase64: Data([1, 2, 3]).base64EncodedString(),
+                provider: "qwen-tts-local",
+                outputformat: "wav",
+                voicecompatible: false,
+                mimetype: "audio/wav",
+                fileextension: ".wav"))
+        }
+        _ = try await client.synthesize(TalkGatewaySpeechRequest(
+            text: "hello",
+            agentId: "meez",
+            voiceId: nil,
+            modelId: nil,
+            outputFormat: nil,
+            directive: nil))
+        #expect(requestedParams?.agentid == "meez")
     }
 
     @Test func `resolves gateway audio playback metadata`() {

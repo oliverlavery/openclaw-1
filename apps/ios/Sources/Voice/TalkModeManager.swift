@@ -3521,6 +3521,7 @@ final class TalkModeManager {
         let outputFormat = directive?.outputFormat ?? self.defaultOutputFormat
         let audio = try await synthesizer.synthesize(TalkGatewaySpeechRequest(
             text: text,
+            agentId: OpenClawChatSessionKey.agentID(from: context?.sessionKey),
             voiceId: voiceId,
             modelId: modelId,
             outputFormat: outputFormat,

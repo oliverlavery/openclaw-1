@@ -11,9 +11,10 @@ enum ChatMessageSpeechClient {
 
     static func synthesize(
         text: String,
+        agentId: String? = nil,
         gateway: GatewayNodeSession) async throws -> OpenClawChatSpeechClip
     {
-        try await self.synthesize(text: text) { method, paramsJSON, timeoutSeconds in
+        try await self.synthesize(text: text, agentId: agentId) { method, paramsJSON, timeoutSeconds in
             #if DEBUG
             if let response = try await ResourceTileFixture.speechResponse() { return response }
             #endif
@@ -26,9 +27,10 @@ enum ChatMessageSpeechClient {
 
     static func synthesize(
         text: String,
+        agentId: String? = nil,
         request: Request) async throws -> OpenClawChatSpeechClip
     {
-        let params = TtsSpeakParams(text: text)
+        let params = TtsSpeakParams(text: text, agentid: agentId)
         let paramsData = try JSONEncoder().encode(params)
         let paramsJSON = String(bytes: paramsData, encoding: .utf8)!
         let responseData = try await request("tts.speak", paramsJSON, Self.requestTimeoutSeconds)

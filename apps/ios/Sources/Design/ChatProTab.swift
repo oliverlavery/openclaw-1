@@ -37,6 +37,23 @@ struct ChatProTab: View {
         self.appModel.chatPresentation.viewModel
     }
 
+    /// Backs the chat "Listen" action: resolves the displayed session's agent at
+    /// synthesis time (sessions change under a retained controller) so tts.speak
+    /// picks that agent's own voice (agents.entries.<id>.tts speakerVoice).
+    private static func synthesizeListen(
+        text: String,
+        appModel: NodeAppModel,
+        gateway: GatewayNodeSession) async throws -> OpenClawChatSpeechClip
+    {
+        let agentId: String? = await MainActor.run {
+            guard let target = appModel.chatPresentation.viewModel?.currentSessionTarget else {
+                return nil
+            }
+            return target.agentID ?? OpenClawChatSessionKey.agentID(from: target.sessionKey)
+        }
+        return try await ChatMessageSpeechClient.synthesize(text: text, agentId: agentId, gateway: gateway)
+    }
+
     @State private var desktopHandoff: OpenClawQuestionDesktopHandoff?
     @State private var desktopOwnerID: UUID?
     @State private var desktopCommand: NodeAppModel.DesktopCommandPresentation?
@@ -215,8 +232,9 @@ struct ChatProTab: View {
         .task {
             if self.speech == nil {
                 let gateway = self.appModel.operatorSession
+                let appModel = self.appModel
                 self.speech = OpenClawChatSpeechController { text in
-                    try await ChatMessageSpeechClient.synthesize(text: text, gateway: gateway)
+                    try await Self.synthesizeListen(text: text, appModel: appModel, gateway: gateway)
                 }
             }
         }
