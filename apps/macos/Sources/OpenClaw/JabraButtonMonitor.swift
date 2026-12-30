@@ -19,6 +19,10 @@ final class JabraButtonMonitor {
     private static let usageCall: UInt32 = 0x0298
     private static let usageHangup: UInt32 = 0x029C
     private static let usageMute: UInt32 = 0x00E2
+    /// GN Audio / Jabra USB vendor id. Matching by vendor (not usage page) captures
+    /// every HID collection the speakerphone exposes — call control lives outside the
+    /// consumer page — and keeps keyboards/webcams out of the event trace.
+    private static let jabraVendorID: Int = 2830   // 0x0B16
 
     var isEnabled: Bool {
         AppDefaults.standard.object(forKey: jabraCallButtonsEnabledKey) as? Bool ?? true
@@ -40,8 +44,7 @@ final class JabraButtonMonitor {
         }
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let match: [String: Any] = [
-            kIOHIDDeviceUsagePageKey as String: Self.usagePageConsumer,
-            kIOHIDDeviceUsageKey as String: Self.usageConsumerControl,
+            kIOHIDVendorIDKey as String: Self.jabraVendorID,
         ]
         IOHIDManagerSetDeviceMatching(manager, match as CFDictionary)
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -65,7 +68,13 @@ final class JabraButtonMonitor {
             return
         }
         self.manager = manager
-        Self.diagnose("start: LISTENING (access=granted, open=ok)")
+        var matched: [String] = []
+        if let devSet = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> {
+            for d in devSet {
+                matched.append(IOHIDDeviceGetProperty(d, kIOHIDProductKey as CFString) as? String ?? "?")
+            }
+        }
+        Self.diagnose("start: LISTENING (access=granted, open=ok) matchedDevices=[\(matched.joined(separator: ", "))]")
         self.logger.info("jabra buttons: listening")
     }
 
