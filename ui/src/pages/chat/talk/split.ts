@@ -199,6 +199,7 @@ export class SplitTalkTransport implements RealtimeTalkTransport {
         this.options.speechMethod,
         () => !this.closed,
         this.options.maxTextLength,
+        this.sessionKey?.startsWith("agent:") ? this.sessionKey.split(":")[1] : undefined,
       ),
     ]);
     return queued.length > 0;

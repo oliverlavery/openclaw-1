@@ -435,6 +435,7 @@ export const talkHandlers: GatewayRequestHandlers = {
       const result = await synthesizeTalkSpeech({
         text: speechText,
         cfg: setup.cfg,
+        agentId: normalizeOptionalString(params.agentId),
         overrides,
         disableFallback: true,
       });
