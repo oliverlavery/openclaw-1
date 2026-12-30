@@ -18,6 +18,10 @@ final class JabraButtonMonitor {
     private let logger = Logger(subsystem: "ai.openclaw", category: "jabra.buttons")
     private var manager: IOHIDManager?
     private var hookState: Int = 0
+    /// True only while the device is genuinely off-hook (answer pressed, 0x97 seen at 1).
+    /// The speakerphone re-announces hook state spontaneously, so a bare 1->0 edge is
+    /// ambiguous; we only treat a drop as hangup when we were actually in a call.
+    private var inCall: Bool = false
 
     private static let usagePageTelephony: UInt32 = 0x0B
     private static let usageHookSwitch: UInt32 = 0x20
@@ -125,18 +129,25 @@ final class JabraButtonMonitor {
         switch usage {
         case Self.usageHookSwitch where value == 1:
             Self.diagnose("action: answer -> toggleTalk")
+            self.inCall = true
             self.toggleTalk()
         case Self.usagePhoneMute where value == 1:
             Self.diagnose("action: mute -> toggleTalkPause")
             self.toggleTalkPause()
         case Self.usageHookState:
-            // The device mirrors the off-hook state here. A 1 -> 0 edge while Talk is
-            // on is the hangup button (it sends no press code of its own).
+            // The device mirrors the off-hook state here, but it re-announces this
+            // spontaneously, so a 1->0 edge alone is NOT proof of a hangup press.
+            // Only a drop while genuinely in a call (answer pressed, 0x97 at 1) is.
             let previous = self.hookState
             self.hookState = value
-            if previous == 1, value == 0 {
-                Self.diagnose("action: hook state 1->0 -> stopTalk")
+            if value == 1 {
+                self.inCall = true
+            } else if previous == 1, self.inCall {
+                Self.diagnose("action: hook state 1->0 in call -> stopTalk")
+                self.inCall = false
                 self.stopTalk()
+            } else {
+                Self.diagnose("action: hook state 1->0 ignored (not in call)")
             }
         default:
             break
