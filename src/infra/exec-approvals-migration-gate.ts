@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { normalizeProfileName } from "../cli/profile-utils.js";
 import { resolveExecApprovalsPath } from "./exec-approvals-config.js";
@@ -52,6 +53,34 @@ export function assertNoPendingLegacyExecApprovals(
   const claim = probe(`${sourcePath}${DOCTOR_CLAIM_SUFFIX}`);
   const sourceAfter = probe(sourcePath);
   if (sourceBefore || claim || sourceAfter) {
+    // A live companion descriptor (version 1, empty policy, socket endpoint) is runtime state,
+    // not legacy policy.
+    if (sourceBefore && !claim) {
+      try {
+        const parsed = JSON.parse(readFileSync(sourcePath, "utf8")) as {
+          version?: unknown;
+          agents?: unknown;
+          defaults?: unknown;
+          socket?: { path?: unknown; token?: unknown } | null;
+        };
+        const agentsEmpty =
+          !parsed?.agents ||
+          (typeof parsed.agents === "object" && Object.keys(parsed.agents).length === 0);
+        const defaultsEmpty =
+          !parsed?.defaults ||
+          (typeof parsed.defaults === "object" && Object.keys(parsed.defaults).length === 0);
+        const socketDescriptor =
+          typeof parsed?.socket === "object" &&
+          parsed.socket !== null &&
+          typeof parsed.socket.path === "string" &&
+          typeof parsed.socket.token === "string";
+        if (parsed?.version === 1 && agentsEmpty && defaultsEmpty && socketDescriptor) {
+          return;
+        }
+      } catch {
+        // Malformed JSON falls through to the fail-closed throw below.
+      }
+    }
     throw new ExecApprovalsMigrationRequiredError(
       options.operation === "doctor" && !sourceBefore && !sourceAfter
         ? `${sourcePath}${DOCTOR_CLAIM_SUFFIX}`
