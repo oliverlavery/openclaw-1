@@ -53,6 +53,7 @@ final class SpeechCaptureResources {
 
     func start(
         localeID: String,
+        contextualStrings: [String] = [],
         onAudioLevel: (@Sendable (Double) -> Void)? = nil,
         onUpdate: @escaping @Sendable (Update) -> Void) throws
     {
@@ -61,7 +62,9 @@ final class SpeechCaptureResources {
         self.request = request
         if self.mode == .voiceWake {
             try SpeechRecognitionRequestPolicy.configurePassiveVoiceWake(
-                request, supportsOnDeviceRecognition: recognizer.supportsOnDeviceRecognition)
+                request,
+                supportsOnDeviceRecognition: recognizer.supportsOnDeviceRecognition,
+                contextualStrings: contextualStrings)
         } else {
             SpeechRecognitionRequestPolicy.configureInteractiveTranscription(request)
         }

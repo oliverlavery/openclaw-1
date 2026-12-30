@@ -123,7 +123,23 @@ public enum WakeWordGate {
             if token.isEmpty { continue }
             if normalized.contains(token) { return true }
         }
+        let textTokens = self.tokenize(text)
+        for trigger in triggers {
+            let joined = self.tokenize(trigger).joined()
+            guard !joined.isEmpty else { continue }
+            for index in textTokens.indices where self.joinedTokens(textTokens, from: index, equal: joined) {
+                return true
+            }
+        }
         return false
+    }
+
+    /// True when the text begins with the trigger, tolerating recognition splitting or
+    /// joining adjacent tokens ("open claw" for the trigger "openclaw", and the reverse).
+    public static func textStartsWithTrigger(text: String, trigger: String) -> Bool {
+        let joined = self.tokenize(trigger).joined()
+        guard !joined.isEmpty else { return false }
+        return self.joinedTokens(self.tokenize(text), from: 0, equal: joined)
     }
 
     public static func stripWake(text: String, triggers: [String]) -> String {
@@ -175,21 +191,48 @@ public enum WakeWordGate {
         tokens: [Token],
         minimumGap: TimeInterval)
     -> MatchCandidate? {
-        let count = trigger.tokens.count
-        guard index + count < tokens.count else { return nil }
-        guard (0..<count).allSatisfy({ tokens[index + $0].normalized == trigger.tokens[$0] }) else {
+        guard let endIndex = self.triggerEndIndex(trigger: trigger, at: index, tokens: tokens) else {
             return nil
         }
-
-        let triggerEnd = tokens[index + count - 1].end
-        let gap = tokens[index + count].start - triggerEnd
+        guard endIndex + 1 < tokens.count else { return nil }
+        let triggerEnd = tokens[endIndex].end
+        let gap = tokens[endIndex + 1].start - triggerEnd
         guard gap >= minimumGap else { return nil }
         return MatchCandidate(
-            endIndex: index + count - 1,
-            tokenCount: count,
+            endIndex: endIndex,
+            tokenCount: endIndex - index + 1,
             triggerEnd: triggerEnd,
             gap: gap,
             trigger: trigger.source)
+    }
+
+    /// Returns the index of the last transcript token that spells the trigger, or nil.
+    /// Prefers an exact token-by-token match; otherwise tolerates recognition splitting or
+    /// joining adjacent tokens ("open claw" for the trigger "openclaw", and the reverse).
+    private static func triggerEndIndex(
+        trigger: TriggerTokens,
+        at index: Int,
+        tokens: [Token]) -> Int?
+    {
+        let count = trigger.tokens.count
+        if index + count <= tokens.count,
+           (0..<count).allSatisfy({ tokens[index + $0].normalized == trigger.tokens[$0] })
+        {
+            return index + count - 1
+        }
+
+        let joined = trigger.tokens.joined()
+        guard !joined.isEmpty else { return nil }
+        var accumulated = ""
+        var endIndex = index
+        let lastCandidate = min(tokens.count - 1, index + count + 1)
+        while endIndex <= lastCandidate {
+            accumulated += tokens[endIndex].normalized
+            if accumulated == joined { return endIndex }
+            if accumulated.count >= joined.count { return nil }
+            endIndex += 1
+        }
+        return nil
     }
 
     private static func isPreferred(_ candidate: MatchCandidate, over current: MatchCandidate?) -> Bool {
@@ -215,6 +258,26 @@ public enum WakeWordGate {
         token
             .trimmingCharacters(in: self.whitespaceAndPunctuation)
             .lowercased()
+    }
+
+    private static func tokenize(_ text: String) -> [String] {
+        text
+            .components(separatedBy: self.whitespaceAndPunctuation)
+            .map { $0.lowercased() }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func joinedTokens(_ tokens: [String], from index: Int, equal target: String) -> Bool {
+        guard index < tokens.count else { return false }
+        var joined = ""
+        var cursor = index
+        while cursor < tokens.count {
+            joined += tokens[cursor]
+            if joined == target { return true }
+            if joined.count >= target.count { return false }
+            cursor += 1
+        }
+        return false
     }
 
     private static let whitespaceAndPunctuation = CharacterSet.whitespacesAndNewlines

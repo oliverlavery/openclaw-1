@@ -15,13 +15,22 @@ enum SpeechRecognitionRequestPolicy {
 
     static func configurePassiveVoiceWake(
         _ request: SFSpeechAudioBufferRecognitionRequest,
-        supportsOnDeviceRecognition: Bool) throws
+        supportsOnDeviceRecognition: Bool,
+        contextualStrings: [String] = []) throws
     {
         guard supportsOnDeviceRecognition else {
             throw PolicyError.onDeviceRecognitionUnavailable
         }
         self.configureCommon(request)
         request.requiresOnDeviceRecognition = true
+        // Bias the on-device language model toward the configured wake words so short or
+        // uncommon triggers ("Aria", "openclaw") are transcribed instead of near-homophones.
+        let hints = contextualStrings
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !hints.isEmpty {
+            request.contextualStrings = hints
+        }
     }
 
     static func configureInteractiveTranscription(_ request: SFSpeechAudioBufferRecognitionRequest) {

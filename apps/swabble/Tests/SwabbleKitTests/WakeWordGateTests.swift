@@ -118,6 +118,47 @@ final class WakeWordGateTests: XCTestCase {
 
         XCTAssertEqual(command, "do thing")
     }
+
+    func testMatchToleratesSplitTokenTrigger() {
+        let transcript = "open claw do thing"
+        let segments = makeSegments(
+            transcript: transcript,
+            words: [
+                ("open", 0.0, 0.1),
+                ("claw", 0.2, 0.1),
+                ("do", 0.9, 0.1),
+                ("thing", 1.1, 0.1),
+            ])
+        let config = WakeWordGateConfig(triggers: ["openclaw"], minPostTriggerGap: 0.3)
+        let match = WakeWordGate.match(transcript: transcript, segments: segments, config: config)
+
+        XCTAssertEqual(match?.command, "do thing")
+        XCTAssertEqual(match?.trigger, "openclaw")
+    }
+
+    func testMatchToleratesJoinedTokenForMultiWordTrigger() {
+        let transcript = "openclaw do thing"
+        let segments = makeSegments(
+            transcript: transcript,
+            words: [
+                ("openclaw", 0.0, 0.1),
+                ("do", 0.9, 0.1),
+                ("thing", 1.1, 0.1),
+            ])
+        let config = WakeWordGateConfig(triggers: ["open claw"], minPostTriggerGap: 0.3)
+        let match = WakeWordGate.match(transcript: transcript, segments: segments, config: config)
+
+        XCTAssertEqual(match?.command, "do thing")
+    }
+
+    func testMatchesTextOnlyToleratesSplitTokenTrigger() {
+        XCTAssertTrue(WakeWordGate.matchesTextOnly(text: "open claw", triggers: ["openclaw"]))
+        XCTAssertTrue(WakeWordGate.textStartsWithTrigger(text: "open claw", trigger: "openclaw"))
+    }
+
+    func testMatchesTextOnlyRejectsUnrelatedText() {
+        XCTAssertFalse(WakeWordGate.matchesTextOnly(text: "open the claw", triggers: ["openclaw"]))
+    }
 }
 
 private func makeSegments(

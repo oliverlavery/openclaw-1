@@ -101,7 +101,9 @@ enum VoiceWakeTextUtils {
         let tokens = self.normalizedTokens(transcript)
         return triggers.contains { trigger in
             let triggerTokens = self.normalizedTokens(trigger)
-            return !triggerTokens.isEmpty && tokens.starts(with: triggerTokens)
+            guard !triggerTokens.isEmpty else { return false }
+            if tokens.starts(with: triggerTokens) { return true }
+            return WakeWordGate.textStartsWithTrigger(text: transcript, trigger: trigger)
         }
     }
 
@@ -155,6 +157,23 @@ enum VoiceWakeTextUtils {
             .filter { !$0.isEmpty }
     }
 
+    private static func joinedTriggerStartIndex(
+        transcriptTokens: [String],
+        triggerTokens: [String]) -> Int?
+    {
+        let joined = triggerTokens.joined()
+        guard !joined.isEmpty else { return nil }
+        var accumulated = ""
+        var startIndex = 0
+        for (index, token) in transcriptTokens.enumerated() {
+            if accumulated.isEmpty { startIndex = index }
+            accumulated += token
+            if accumulated == joined { return startIndex }
+            if accumulated.count >= joined.count { accumulated = "" }
+        }
+        return nil
+    }
+
     static func matchedTriggerWord(transcript: String, triggers: [String]) -> String? {
         if let rawMatch = self.bestRawTriggerMatch(transcript: transcript, triggers: triggers) {
             return rawMatch.normalizedTrigger
@@ -175,6 +194,25 @@ enum VoiceWakeTextUtils {
                 guard candidate.elementsEqual(triggerTokens) else { continue }
                 if index < bestStartIndex || (index == bestStartIndex && triggerTokens.count > bestTokenCount) {
                     bestStartIndex = index
+                    bestTokenCount = triggerTokens.count
+                    bestTokens = triggerTokens
+                }
+            }
+        }
+
+        if bestTokens == nil {
+            // Joined-token tolerance: "open claw" should still resolve to the "openclaw" trigger.
+            for trigger in triggers {
+                let triggerTokens = self.normalizedTokens(trigger)
+                guard !triggerTokens.isEmpty else { continue }
+                guard let startIndex = self.joinedTriggerStartIndex(
+                    transcriptTokens: transcriptTokens,
+                    triggerTokens: triggerTokens)
+                else { continue }
+                if startIndex < bestStartIndex
+                    || (startIndex == bestStartIndex && triggerTokens.count > bestTokenCount)
+                {
+                    bestStartIndex = startIndex
                     bestTokenCount = triggerTokens.count
                     bestTokens = triggerTokens
                 }
