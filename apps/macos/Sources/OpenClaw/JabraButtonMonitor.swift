@@ -22,6 +22,12 @@ final class JabraButtonMonitor {
     /// The speakerphone re-announces hook state spontaneously, so a bare 1->0 edge is
     /// ambiguous; we only treat a drop as hangup when we were actually in a call.
     private var inCall: Bool = false
+    /// Opening the Jabra as the audio input makes its firmware re-announce its state
+    /// (hook switch 0x20=1, hook state 0x97) about a second later. Those echoes look
+    /// exactly like button presses, so button-driven transitions are ignored until
+    /// this time after Talk mode starts.
+    private var echoGuardUntil: Date = .distantPast
+    private static let echoGuardInterval: TimeInterval = 3.0
 
     private static let usagePageTelephony: UInt32 = 0x0B
     private static let usageHookSwitch: UInt32 = 0x20
@@ -126,6 +132,11 @@ final class JabraButtonMonitor {
         // from a press that never arrived, or one that arrived with unexpected codes.
         Self.diagnose("event: page=0x\(String(page, radix: 16, uppercase: true)) usage=0x\(String(usage, radix: 16, uppercase: true)) value=\(value)")
         guard page == Self.usagePageTelephony else { return }
+        let guarded = Date() < self.echoGuardUntil
+        if guarded, usage == Self.usageHookSwitch, value == 1 {
+            Self.diagnose("action: answer ignored (state echo after Talk start)")
+            return
+        }
         switch usage {
         case Self.usageHookSwitch where value == 1:
             Self.diagnose("action: answer -> toggleTalk")
@@ -142,6 +153,8 @@ final class JabraButtonMonitor {
             self.hookState = value
             if value == 1 {
                 self.inCall = true
+            } else if previous == 1, self.inCall, guarded {
+                Self.diagnose("action: hook state 1->0 ignored (state echo after Talk start)")
             } else if previous == 1, self.inCall {
                 Self.diagnose("action: hook state 1->0 in call -> stopTalk")
                 self.inCall = false
@@ -157,6 +170,9 @@ final class JabraButtonMonitor {
     /// Drives the on-call ring: green while Talk mode is active, dark otherwise.
     func setOnCall(_ on: Bool) {
         guard let manager = self.manager else { return }
+        if on {
+            self.echoGuardUntil = Date().addingTimeInterval(Self.echoGuardInterval)
+        }
         guard let device = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.first else {
             Self.diagnose("ring: no Jabra device present (onCall=\(on))")
             return
