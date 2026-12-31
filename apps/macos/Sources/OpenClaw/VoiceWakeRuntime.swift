@@ -56,6 +56,11 @@ actor VoiceWakeRuntime {
     private var pauseLeases: Set<UUID> = []
     private var refreshGeneration: UInt64 = 0
     private var diagnostic: Diagnostic?
+    private var audioInputObserver: AudioInputDeviceObserver?
+    private var captureInputUID: String?
+    private var lastAudioBufferAt: Date?
+    private var stallWatchdogTask: Task<Void, Never>?
+    private var lastStallRestartAt: Date?
 
     private struct Diagnostic {
         let id: UUID
@@ -74,6 +79,11 @@ actor VoiceWakeRuntime {
     private let speechBoostFactor: Double = 6.0 // how far above noise floor we require to mark speech
     private let preDetectSilenceWindow: TimeInterval = 1.0
     private let triggerPauseWindow: TimeInterval = 0.55
+    /// The tap delivers a buffer per hardware block even in total silence, so "no buffers
+    /// while capture claims to run" means the audio path is dead (device dropout), not quiet.
+    private nonisolated static let captureStallThreshold: TimeInterval = 90
+    private nonisolated static let stallWatchdogInterval: TimeInterval = 30
+    private nonisolated static let stallRestartCooldown: TimeInterval = 300
 
     /// Stops the active Speech pipeline without clearing the stored config, so we can restart cleanly.
     private func haltRecognitionPipeline() {
@@ -156,6 +166,10 @@ actor VoiceWakeRuntime {
 
             self.currentConfig = config
             self.lastHeard = Date()
+            self.captureInputUID = config.micID ?? AudioInputDeviceObserver.defaultInputDeviceUID()
+            self.lastAudioBufferAt = Date()
+            self.startCaptureStallWatchdog()
+            self.startAudioInputObserver()
             // Preserve any existing cooldownUntil so the debounce after send isn't wiped by a restart.
 
             let preferred = config.micID ?? "system-default"
@@ -298,6 +312,9 @@ actor VoiceWakeRuntime {
     private func stop(dismissOverlay: Bool = true) {
         SimpleTaskSupport.stop(task: &self.scheduledRestartTask)
         SimpleTaskSupport.stop(task: &self.captureTask)
+        SimpleTaskSupport.stop(task: &self.stallWatchdogTask)
+        self.audioInputObserver?.stop()
+        self.audioInputObserver = nil
         self.capturedTranscript = ""
         self.captureStartedAt = nil
         self.lastTranscript = nil
@@ -638,6 +655,9 @@ actor VoiceWakeRuntime {
     // MARK: - Audio level handling
 
     private func noteAudioLevel(rms: Double) {
+        // Liveness signal: the tap delivers a buffer per hardware block even in silence.
+        // Stamp before the capture guard so idle listening keeps proving the path is alive.
+        self.lastAudioBufferAt = Date()
         guard self.isCapturing else { return }
 
         // Update adaptive noise floor: faster when lower energy (quiet), slower when loud.
@@ -680,6 +700,63 @@ actor VoiceWakeRuntime {
             guard let self else { return }
             await self.restartRecognizerIfIdleAndOverlayHidden()
         }
+    }
+
+    /// Wake capture binds the system default input at start. When macOS moves the default
+    /// (USB device dropout, re-enumeration, Bluetooth handoff) the running engine keeps the
+    /// stale path — `isRunning` (task != nil) lies — and wake goes silently deaf. Mirror the
+    /// Talk runtime's restart-on-input-change behavior and force a rebind.
+    private func startAudioInputObserver() {
+        guard self.audioInputObserver == nil else { return }
+        let observer = AudioInputDeviceObserver()
+        observer.start { [weak self] in
+            Task { await self?.audioInputDevicesDidChange() }
+        }
+        self.audioInputObserver = observer
+    }
+
+    private func audioInputDevicesDidChange() async {
+        guard let config = self.currentConfig, config.micID == nil,
+              self.capture.isRunning, self.pauseLeases.isEmpty, !self.isCapturing, self.diagnostic == nil else { return }
+        guard let currentDefault = AudioInputDeviceObserver.defaultInputDeviceUID(),
+              currentDefault != self.captureInputUID else { return }
+        self.logger.warning("voicewake default input changed; restarting capture")
+        DiagnosticsFileLog.shared.log(category: "voicewake.runtime", event: "inputChangeRestart", fields: [
+            "from": self.captureInputUID ?? "",
+            "to": currentDefault,
+        ])
+        self.scheduleRestartRecognizer()
+    }
+
+    /// Backstop for dropouts that never change the default input UID: the speech task can
+    /// outlive the audio path feeding it. No buffers for `captureStallThreshold` while
+    /// running = dead engine; restart with a cooldown so a permanently dead device cannot
+    /// spam recoveries.
+    private func startCaptureStallWatchdog() {
+        SimpleTaskSupport.stop(task: &self.stallWatchdogTask)
+        self.stallWatchdogTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard await SimpleTaskSupport.waitForNextOperation(interval: Self.stallWatchdogInterval) else { return }
+                await self?.checkCaptureStall()
+            }
+        }
+    }
+
+    private func checkCaptureStall() async {
+        guard self.capture.isRunning, self.pauseLeases.isEmpty, !self.isCapturing, self.diagnostic == nil else { return }
+        let stalled: Bool
+        if let last = self.lastAudioBufferAt {
+            stalled = Date().timeIntervalSince(last) >= Self.captureStallThreshold
+        } else {
+            stalled = true
+        }
+        guard stalled else { return }
+        if let lastStall = self.lastStallRestartAt,
+           Date().timeIntervalSince(lastStall) < Self.stallRestartCooldown { return }
+        self.lastStallRestartAt = Date()
+        self.logger.warning("voicewake capture stalled (no audio buffers); restarting")
+        DiagnosticsFileLog.shared.log(category: "voicewake.runtime", event: "stallRestart")
+        self.scheduleRestartRecognizer()
     }
 
     func pauseForPushToTalk(lease: UUID) {

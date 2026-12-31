@@ -28,8 +28,15 @@ final class JabraButtonMonitor {
     /// this time after Talk mode starts.
     private var echoGuardUntil: Date = .distantPast
     private static let echoGuardInterval: TimeInterval = 3.0
+    private var lastHookSwitchAt: Date = .distantPast
 
     private static let usagePageTelephony: UInt32 = 0x0B
+    /// Vendor mirror page. In the device's sleep/fail state the call-button press is
+    /// reported ONLY here (observed 2026-12-30 00:22: telephony page 0xB never carried
+    /// usage 0x20 value=1 while the mirror did), so hook-switch presses must be accepted
+    /// from both pages — deduped so one physical press cannot toggle Talk twice.
+    private static let usagePageVendorMirror: UInt32 = 0xFF30
+    private static let hookSwitchDedupeInterval: TimeInterval = 0.5
     private static let usageHookSwitch: UInt32 = 0x20
     private static let usagePhoneMute: UInt32 = 0x2F
     private static let usageHookState: UInt32 = 0x97
@@ -131,7 +138,11 @@ final class JabraButtonMonitor {
         // not persisted, so without this a press that "does nothing" is indistinguishable
         // from a press that never arrived, or one that arrived with unexpected codes.
         Self.diagnose("event: page=0x\(String(page, radix: 16, uppercase: true)) usage=0x\(String(usage, radix: 16, uppercase: true)) value=\(value)")
-        guard page == Self.usagePageTelephony else { return }
+        let isVendorMirror = page == Self.usagePageVendorMirror
+        guard page == Self.usagePageTelephony || isVendorMirror else { return }
+        // The mirror page only ever contributes hook-switch presses; everything else
+        // (hook state, mute) stays telephony-page-only to avoid double handling.
+        if isVendorMirror, !(usage == Self.usageHookSwitch && value == 1) { return }
         let guarded = Date() < self.echoGuardUntil
         if guarded, usage == Self.usageHookSwitch, value == 1 {
             Self.diagnose("action: answer ignored (state echo after Talk start)")
@@ -139,6 +150,13 @@ final class JabraButtonMonitor {
         }
         switch usage {
         case Self.usageHookSwitch where value == 1:
+            // Cross-page dedupe: a single press can surface on both the telephony page
+            // and the vendor mirror; acting twice would toggle Talk straight back off.
+            guard Date().timeIntervalSince(self.lastHookSwitchAt) >= Self.hookSwitchDedupeInterval else {
+                Self.diagnose("action: answer ignored (duplicate hook switch within dedupe window)")
+                break
+            }
+            self.lastHookSwitchAt = Date()
             Self.diagnose("action: answer -> toggleTalk")
             self.inCall = true
             self.toggleTalk()
