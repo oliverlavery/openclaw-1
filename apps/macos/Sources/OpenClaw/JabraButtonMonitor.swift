@@ -57,13 +57,20 @@ final class JabraButtonMonitor {
             Self.diagnose("start skipped: jabraCallButtonsEnabled is false")
             return
         }
-        let initialAccess = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
-        Self.diagnose("start: IOHIDCheckAccess(listen)=\(Self.accessName(initialAccess))")
-        if initialAccess != kIOHIDAccessTypeGranted {
-            self.logger.info("jabra buttons: input monitoring not granted; not listening")
-            let requested = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-            Self.diagnose("start: IOHIDRequestAccess returned \(requested); recheck=\(Self.accessName(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)))")
-            return
+        var access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
+        Self.diagnose("start: IOHIDCheckAccess(listen)=\(Self.accessName(access))")
+        if access != kIOHIDAccessTypeGranted {
+            self.logger.info("jabra buttons: input monitoring not granted; requesting")
+            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            // IOHIDRequestAccess can report the grant synchronously when the TCC prompt
+            // has already been answered, so re-check and continue instead of bailing out
+            // and requiring an app restart (review 2026-12-31 must-fix #5).
+            access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)
+            Self.diagnose("start: after request access=\(Self.accessName(access))")
+            if access != kIOHIDAccessTypeGranted {
+                self.logger.info("jabra buttons: input monitoring still not granted; not listening")
+                return
+            }
         }
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         let match: [String: Any] = [
@@ -127,6 +134,10 @@ final class JabraButtonMonitor {
     }
 
     func stop() {
+        // Drop call tracking so a later start() begins from a clean state and a stale
+        // in-call flag cannot survive an unplug/replug (review 2026-12-31 must-fix #3).
+        self.inCall = false
+        self.hookState = 0
         guard let manager = self.manager else { return }
         IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -187,10 +198,17 @@ final class JabraButtonMonitor {
 
     /// Drives the on-call ring: green while Talk mode is active, dark otherwise.
     func setOnCall(_ on: Bool) {
-        guard let manager = self.manager else { return }
         if on {
             self.echoGuardUntil = Date().addingTimeInterval(Self.echoGuardInterval)
+        } else {
+            // Talk ended (app-driven, answer-driven, or permission-denied). Clear any
+            // stale call tracking so a delayed/spontaneous 0x97 1->0 from a PREVIOUS Talk
+            // session cannot pass the "genuinely in call" gate and terminate a later one
+            // (review 2026-12-31 must-fix #3).
+            self.inCall = false
+            self.hookState = 0
         }
+        guard let manager = self.manager else { return }
         guard let device = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>)?.first else {
             Self.diagnose("ring: no Jabra device present (onCall=\(on))")
             return
@@ -199,6 +217,9 @@ final class JabraButtonMonitor {
             Self.diagnose("ring: IOHIDDeviceOpen failed (onCall=\(on))")
             return
         }
+        // Close the per-report device open so Talk transitions don't leak HID handles
+        // (review 2026-12-31 should-fix #2).
+        defer { IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone)) }
         let report: [UInt8] = [0x00, on ? Self.ringByteOffHook : 0x00]
         let result = report.withUnsafeBufferPointer { buffer -> IOReturn in
             IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, Self.ringReportID, buffer.baseAddress!, buffer.count)

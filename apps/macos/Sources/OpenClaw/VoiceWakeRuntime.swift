@@ -61,6 +61,10 @@ actor VoiceWakeRuntime {
     private var lastAudioBufferAt: Date?
     private var stallWatchdogTask: Task<Void, Never>?
     private var lastStallRestartAt: Date?
+    /// Backoff state for recovering from a failed automatic wake start (see
+    /// scheduleRecoveryRetry). Reset on every successful start.
+    private var recoveryRetryTask: Task<Void, Never>?
+    private var recoveryRetryCount: Int = 0
 
     private struct Diagnostic {
         let id: UUID
@@ -84,6 +88,12 @@ actor VoiceWakeRuntime {
     private nonisolated static let captureStallThreshold: TimeInterval = 90
     private nonisolated static let stallWatchdogInterval: TimeInterval = 30
     private nonisolated static let stallRestartCooldown: TimeInterval = 300
+    /// A failed automatic wake restart (e.g. no usable input while a USB device is away)
+    /// must not permanently disable listening. Retry with exponential backoff (capped)
+    /// while wake is meant to run, so a reconnecting device revives capture without an
+    /// app restart (review 2026-12-31 must-fix #2).
+    private nonisolated static let recoveryRetryInitialInterval: TimeInterval = 5
+    private nonisolated static let recoveryRetryMaxInterval: TimeInterval = 60
 
     /// Stops the active Speech pipeline without clearing the stored config, so we can restart cleanly.
     private func haltRecognitionPipeline() {
@@ -165,6 +175,7 @@ actor VoiceWakeRuntime {
                 })
 
             self.currentConfig = config
+            self.recoveryRetryCount = 0
             self.lastHeard = Date()
             self.captureInputUID = config.micID ?? AudioInputDeviceObserver.defaultInputDeviceUID()
             self.lastAudioBufferAt = Date()
@@ -188,6 +199,10 @@ actor VoiceWakeRuntime {
                 self.finishDiagnostic(.failed(error.localizedDescription))
             } else {
                 self.stop()
+                // A failed automatic start must not permanently disable listening: retry
+                // with backoff so a reconnecting input device revives wake (review
+                // 2026-12-31 must-fix #2).
+                self.scheduleRecoveryRetry(with: config)
             }
         }
     }
@@ -313,6 +328,9 @@ actor VoiceWakeRuntime {
         SimpleTaskSupport.stop(task: &self.scheduledRestartTask)
         SimpleTaskSupport.stop(task: &self.captureTask)
         SimpleTaskSupport.stop(task: &self.stallWatchdogTask)
+        // Cancel any pending recovery retry: wake is being deliberately stopped or
+        // reconfigured, so a queued restart must not fire afterwards.
+        SimpleTaskSupport.stop(task: &self.recoveryRetryTask)
         self.audioInputObserver?.stop()
         self.audioInputObserver = nil
         self.capturedTranscript = ""
@@ -757,6 +775,39 @@ actor VoiceWakeRuntime {
         self.logger.warning("voicewake capture stalled (no audio buffers); restarting")
         DiagnosticsFileLog.shared.log(category: "voicewake.runtime", event: "stallRestart")
         self.scheduleRestartRecognizer()
+    }
+
+    /// Retry a failed automatic wake start with exponential backoff (capped), so a
+    /// transient loss of the input device (USB dropout with no fallback mic) revives
+    /// listening once the device returns instead of staying deaf until app restart.
+    /// Cancelled by stop() whenever wake is deliberately reconfigured or paused; the
+    /// attempt count resets on every successful start.
+    private func scheduleRecoveryRetry(with config: RuntimeConfig) {
+        SimpleTaskSupport.stop(task: &self.recoveryRetryTask)
+        let exponent = min(Double(self.recoveryRetryCount), 6)
+        let interval = min(
+            Self.recoveryRetryInitialInterval * pow(2.0, exponent),
+            Self.recoveryRetryMaxInterval)
+        self.recoveryRetryCount += 1
+        self.logger.warning(
+            "voicewake recovery retry #\(self.recoveryRetryCount) in \(Int(interval))s")
+        DiagnosticsFileLog.shared.log(category: "voicewake.runtime", event: "recoveryRetryScheduled", fields: [
+            "attempt": String(self.recoveryRetryCount),
+            "intervalMs": String(Int(interval * 1000)),
+        ])
+        self.recoveryRetryTask = Task { [weak self] in
+            guard await SimpleTaskSupport.waitForNextOperation(interval: interval) else { return }
+            await self?.attemptRecovery(with: config)
+        }
+    }
+
+    /// Actor-isolated recovery attempt: re-checks that wake still wants the mic, then
+    /// retries the start. On success start() re-arms the watchdog/observer and resets
+    /// the retry count; on failure its catch schedules the next backoff retry.
+    private func attemptRecovery(with config: RuntimeConfig) {
+        guard self.pauseLeases.isEmpty, self.diagnostic == nil,
+              !self.isCapturing, !self.capture.isRunning else { return }
+        self.start(with: config)
     }
 
     func pauseForPushToTalk(lease: UUID) {
