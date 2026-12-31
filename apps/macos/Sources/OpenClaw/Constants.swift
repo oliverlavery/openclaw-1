@@ -40,6 +40,10 @@ let talkRealtimeRelayEnabledKey = "openclaw.talkRealtimeRelayEnabled"
 let talkPhaseSoundsEnabledKey = "openclaw.talkPhaseSoundsEnabled"
 let talkShiftToStopEnabledKey = "openclaw.talkShiftToStopEnabled"
 let jabraCallButtonsEnabledKey = "openclaw.jabraCallButtonsEnabled"
+/// Sentinel "trigger" recorded when Talk starts from the Jabra call button (no wake word).
+/// It matches no voice-wake route, so Talk resolves the gateway routing `defaultTarget`
+/// instead — that is how a button press defaults to the configured agent session.
+let jabraButtonTalkRouteSentinel = "jabra-button"
 let iconOverrideKey = "openclaw.iconOverride"
 let connectionModeKey = "openclaw.connectionMode"
 let hostsLocalGatewayWithRemotePrimaryKey = "openclaw.localGateway.hostWithRemotePrimary"

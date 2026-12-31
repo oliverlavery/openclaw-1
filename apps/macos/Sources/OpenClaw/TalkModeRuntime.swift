@@ -179,6 +179,9 @@ actor TalkModeRuntime {
             await start()
         } else {
             self.talkSessionOverride = nil
+            // Clear any unconsumed trigger (wake word or the Jabra-button sentinel) so a
+            // later Talk start without its own trigger never inherits a stale route.
+            await MainActor.run { self.state()?.pendingTalkTrigger = nil }
             let wasReady = self.chimeLifecycle.end(clean: self.phase != .idle || self.isPaused, enabled: true)
             await self.stop(lifecycleGeneration: generation)
             if let cue = wasReady, await self.chimeEnabled(.bye),

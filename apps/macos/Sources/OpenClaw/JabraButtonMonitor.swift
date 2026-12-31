@@ -195,6 +195,12 @@ final class JabraButtonMonitor {
         let enabled = AppStateStore.shared.talkEnabled
         let next = enabled ? "off" : "on"
         self.logger.info("jabra buttons: call -> talk \(next, privacy: .public)")
+        if !enabled {
+            // Button-initiated Talk has no wake trigger. Set the sentinel so Talk
+            // resolves the gateway routing defaultTarget (configured default agent)
+            // rather than whatever session happens to be selected.
+            AppStateStore.shared.pendingTalkTrigger = jabraButtonTalkRouteSentinel
+        }
         Task { await AppStateStore.shared.setTalkEnabled(!enabled) }
     }
 
